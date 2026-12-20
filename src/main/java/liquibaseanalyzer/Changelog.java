@@ -1,0 +1,173 @@
+package liquibaseanalyzer;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.regex.*;
+import java.util.stream.Stream;
+
+/** Reads every changelog of a project, in execution order, following include and includeAll. */
+final class Changelog {
+    static final class ChangeSet {
+        String id, author, dbms = "";
+        Path file;
+        int line;
+        boolean transaction = true, rollback;
+        final Set<String> ignored = new HashSet<>();
+        final List<Operation> operations = new ArrayList<>();
+    }
+
+    private static final Pattern IGNORE = Pattern.compile("lint-ignore:?\\s+((?:LB\\d{3}[,\\s]*)+)");
+    private static final Pattern ATTRIBUTE = Pattern.compile("(\\w+):(\"[^\"]*\"|\\S+)");
+
+    final List<ChangeSet> changeSets = new ArrayList<>();
+    final List<String> warnings = new ArrayList<>();
+    final List<Path> orphans = new ArrayList<>();
+    int files;
+
+    private final Path base;
+    private final List<Path> roots = new ArrayList<>();
+    private final Set<Path> read = new HashSet<>();
+
+    Changelog(Path start) throws IOException {
+        Path p = start.toRealPath();
+        if (Files.isRegularFile(p)) {
+            base = p.getParent();
+            for (Path d = p.getParent(); d != null; d = d.getParent()) roots.add(d);
+            read(p);
+            return;
+        }
+        base = p;
+        List<Path> logs = new ArrayList<>(), sql = new ArrayList<>();
+        try (Stream<Path> all = Files.walk(p)) {
+            for (Path f : (Iterable<Path>) all.filter(Files::isRegularFile).filter(f -> !skip(p.relativize(f))).sorted()::iterator) {
+                String n = f.getFileName().toString().toLowerCase(Locale.ROOT);
+                if (n.endsWith(".sql")) { if (text(f).stripLeading().toLowerCase(Locale.ROOT).matches("(?s)--\\s*liquibase formatted sql.*")) sql.add(f); }
+                else if (n.matches(".*\\.(xml|ya?ml|json)") && text(f).contains("databaseChangeLog")) logs.add(f);
+            }
+        }
+        for (Path f : Stream.concat(logs.stream(), sql.stream()).toList()) for (Path d = f.getParent(); d != null && d.startsWith(p); d = d.getParent()) if (!roots.contains(d)) roots.add(d);
+        // Anything included by another changelog is not a starting point.
+        Set<Path> included = new HashSet<>();
+        for (Path f : logs) { Node n = parse(f); if (n != null) for (Node i : n.children) included.addAll(targets(i, f, false)); }
+        for (Path f : logs) if (!included.contains(f)) read(f);
+        for (Path f : logs) read(f);
+        for (Path f : sql) { if (!logs.isEmpty() && !read.contains(f)) orphans.add(f); read(f); }
+    }
+
+    private static boolean skip(Path rel) {
+        for (Path part : rel) if (part.toString().matches("target|build|out|node_modules|\\.git|\\.idea|\\.gradle|test")) return true;
+        return false;
+    }
+
+    String name(Path f) { return (f.startsWith(base) ? base.relativize(f) : f).toString().replace('\\', '/'); }
+
+    private static String text(Path f) throws IOException { return new String(Files.readAllBytes(f), StandardCharsets.UTF_8); }
+
+    private Node parse(Path f) {
+        try { return f.toString().endsWith(".xml") ? Node.xml(text(f)) : Node.yaml(text(f)); }
+        catch (Exception e) { warnings.add("Fichier illisible, ignoré : " + name(f) + " (" + String.valueOf(e.getMessage()).lines().findFirst().orElse("") + ")"); return null; }
+    }
+
+    private void read(Path f) throws IOException {
+        if (!read.add(f)) return;
+        files++;
+        if (f.toString().toLowerCase(Locale.ROOT).endsWith(".sql")) { sqlFile(f); return; }
+        Node log = parse(f);
+        if (log == null) return;
+        for (Node n : log.children) {
+            if (n.name.equals("changeSet")) changeSet(n, f);
+            else for (Path t : targets(n, f, true)) read(t);
+        }
+    }
+
+    private List<Path> targets(Node n, Path from, boolean warn) throws IOException {
+        String target = n.name.equals("include") ? n.get("file") : n.name.equals("includeAll") ? n.get("path") : null;
+        if (target == null) return List.of();
+        Path p = locate(target, from, n.is("relativeToChangelogFile"));
+        if (p == null) { if (warn && !"false".equals(n.get("errorIfMissing"))) warnings.add("Introuvable : " + target + " (inclus par " + name(from) + ":" + n.line + ")"); return List.of(); }
+        if (!Files.isDirectory(p)) return List.of(p);
+        try (Stream<Path> all = Files.walk(p)) { return all.filter(Files::isRegularFile).filter(x -> x.toString().toLowerCase(Locale.ROOT).matches(".*\\.(sql|xml|ya?ml|json)")).sorted().toList(); }
+    }
+
+    private Path locate(String target, Path from, boolean relative) {
+        String t = target.replaceFirst("^classpath:", "").replace('\\', '/').replaceFirst("^/+", "");
+        List<Path> places = new ArrayList<>(relative ? List.of(from.getParent()) : roots);
+        places.add(from.getParent());
+        for (Path r : places) { Path p = r.resolve(t).normalize(); if (Files.exists(p)) return p; }
+        return null;
+    }
+
+    private void changeSet(Node n, Path f) throws IOException {
+        ChangeSet c = new ChangeSet();
+        c.id = n.get("id");
+        c.author = n.get("author");
+        c.file = f;
+        c.line = n.line;
+        c.dbms = Objects.toString(n.get("dbms"), "");
+        c.transaction = !"false".equals(n.get("runInTransaction"));
+        Node comment = n.first("comment");
+        ignore(comment != null ? comment.text : n.get("comment"), c);
+        for (Node x : n.children) {
+            switch (x.name) {
+                case "rollback" -> c.rollback = true;
+                case "sql" -> sql(x.get("sql") != null ? x.get("sql") : x.text, x.line, c);
+                case "sqlFile" -> {
+                    Path p = x.get("path") == null ? null : locate(x.get("path"), f, x.is("relativeToChangelogFile"));
+                    if (p == null) warnings.add("Introuvable : " + x.get("path") + " (sqlFile de " + name(f) + ":" + x.line + ")");
+                    else { c.file = p; c.line = 1; read.add(p); sql(text(p), 1, c); }
+                }
+                default -> c.operations.addAll(Operation.fromChange(x));
+            }
+        }
+        if (n.get("rollback") != null) c.rollback = true;
+        changeSets.add(c);
+    }
+
+    private static void ignore(String text, ChangeSet c) {
+        if (text == null) return;
+        for (Matcher m = IGNORE.matcher(text); m.find(); ) c.ignored.addAll(List.of(m.group(1).trim().split("[,\\s]+")));
+    }
+
+    private static void sql(String text, int line, ChangeSet c) {
+        ignore(text, c);
+        for (Sql.Statement s : Sql.split(text, line)) c.operations.addAll(Operation.fromSql(s));
+    }
+
+    private void sqlFile(Path f) throws IOException {
+        ChangeSet c = null;
+        StringBuilder body = new StringBuilder();
+        int line = 0, start = 1;
+        for (String l : text(f).split("\n", -1)) {
+            line++;
+            Matcher m = Pattern.compile("^\\s*--\\s*changeset\\s+([^:]+):(\\S+)(.*)$", Pattern.CASE_INSENSITIVE).matcher(l.stripTrailing());
+            if (m.matches()) {
+                finish(c, body, start);
+                c = new ChangeSet();
+                c.author = m.group(1);
+                c.id = m.group(2);
+                c.file = f;
+                c.line = line;
+                for (Matcher a = ATTRIBUTE.matcher(m.group(3)); a.find(); ) {
+                    String v = a.group(2).replace("\"", "");
+                    if (a.group(1).equalsIgnoreCase("runInTransaction")) c.transaction = !v.equalsIgnoreCase("false");
+                    if (a.group(1).equalsIgnoreCase("dbms")) c.dbms = v;
+                }
+                start = line + 1;
+                body.setLength(0);
+            } else {
+                if (c != null && l.matches("(?i)\\s*--\\s*rollback.*")) c.rollback = true;
+                body.append(l).append('\n');
+            }
+        }
+        if (c == null) { c = new ChangeSet(); c.id = "raw"; c.author = "includeAll"; c.file = f; c.line = 1; start = 1; }
+        finish(c, body, start);
+    }
+
+    private void finish(ChangeSet c, StringBuilder body, int start) {
+        if (c == null) return;
+        sql(body.toString(), start, c);
+        changeSets.add(c);
+    }
+}
