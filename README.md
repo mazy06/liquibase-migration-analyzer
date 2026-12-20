@@ -9,9 +9,11 @@
 [Installation](#installation) · [Utilisation](#utilisation) · [Règles](#règles) · [Limites](#limites)
 
 [![build](https://github.com/mazy06/liquibase-migration-analyzer/actions/workflows/build.yml/badge.svg)](https://github.com/mazy06/liquibase-migration-analyzer/actions/workflows/build.yml)
+[![version](https://img.shields.io/github/v/release/mazy06/liquibase-migration-analyzer?label=version)](https://github.com/mazy06/liquibase-migration-analyzer/releases/latest)
 ![Java 17+](https://img.shields.io/badge/Java-17%2B-orange)
 ![PostgreSQL](https://img.shields.io/badge/base-PostgreSQL-336791)
 ![macOS · Windows · Linux](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-lightgrey)
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-lightgrey)](LICENSE)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/rapport-sombre.png">
@@ -37,26 +39,24 @@ L'analyseur lit tes changelogs sans se connecter à la base. Pour chaque problè
 
 ## Installation
 
-Il faut Java 17 ou plus, et Maven pour construire le fichier JAR.
+Il faut Java 17 ou plus. Télécharge `liquibase-migration-analyzer.jar` depuis la [dernière version](https://github.com/mazy06/liquibase-migration-analyzer/releases/latest), ou en ligne de commande :
 
 ```bash
-git clone https://github.com/mazy06/liquibase-migration-analyzer.git
-cd liquibase-migration-analyzer
-mvn package
+curl -LO https://github.com/mazy06/liquibase-migration-analyzer/releases/latest/download/liquibase-migration-analyzer.jar
 ```
 
-Le résultat est `target/liquibase-migration-analyzer.jar`. Il fonctionne seul, sur macOS, Windows et Linux.
+Ce fichier fonctionne seul, sur macOS, Windows et Linux.
 
 ## Utilisation
 
 ```bash
-java -jar target/liquibase-migration-analyzer.jar ~/mon-projet
+java -jar liquibase-migration-analyzer.jar ~/mon-projet
 ```
 
 Pour essayer tout de suite, le dossier `examples` contient un changelog volontairement risqué :
 
 ```bash
-java -jar target/liquibase-migration-analyzer.jar examples --format html --output rapport.html
+java -jar liquibase-migration-analyzer.jar examples --format html --output rapport.html
 ```
 
 | Option | Effet |
@@ -76,6 +76,7 @@ Avec `--format github`, les problèmes apparaissent directement sur les lignes d
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
+- run: curl -sSLO https://github.com/mazy06/liquibase-migration-analyzer/releases/latest/download/liquibase-migration-analyzer.jar
 - run: java -jar liquibase-migration-analyzer.jar . --since origin/main --format github
 ```
 
@@ -122,5 +123,11 @@ CREATE INDEX idx_country_code ON country (code);
 ## Développement
 
 ```bash
-mvn test
+mvn package
 ```
+
+Le résultat est `target/liquibase-migration-analyzer.jar`.
+
+## Licence
+
+[MIT](LICENSE)
