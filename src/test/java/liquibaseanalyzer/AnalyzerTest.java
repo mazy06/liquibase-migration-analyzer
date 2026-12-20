@@ -71,7 +71,55 @@ class AnalyzerTest {
     }
 
     @Test void sqlIsReadSafely() throws IOException {
-        assertEquals(List.of(), rules("INSERT INTO t VALUES ('DROP TABLE orders; TRUNCATE orders');\n-- DROP TABLE orders;\n/* TRUNCATE orders; */\nDO $$ BEGIN DELETE FROM orders; END $$;"));
+        assertEquals(List.of(), rules("INSERT INTO t VALUES ('DROP TABLE orders; TRUNCATE orders');\n-- DROP TABLE orders;\n/* TRUNCATE orders; */\nCREATE FUNCTION f() RETURNS void AS $$ BEGIN DELETE FROM orders; END $$ LANGUAGE plpgsql;"));
+    }
+
+    @Test void statementsOfADoBlockAreChecked() throws IOException {
+        write("c.sql", """
+            --liquibase formatted sql
+            --changeset me:1
+            DO $$
+            DECLARE
+              r record;
+              n int := 0;
+            BEGIN
+              IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'i') THEN
+                CREATE INDEX i ON orders(a);
+              ELSIF n > 1 THEN
+                n := 2;
+              ELSE
+                DELETE FROM orders;
+              END IF;
+              FOR r IN SELECT * FROM customer LOOP
+                EXECUTE 'ALTER TABLE orders ADD COLUMN b int NOT NULL';
+                UPDATE orders SET a = r.a WHERE id = r.id;
+              END LOOP;
+              EXECUTE format('TRUNCATE %I', 'x');
+            EXCEPTION WHEN others THEN
+              DROP TABLE old;
+            END $$;
+            """);
+        assertEquals(List.of("LB001:9", "LB003:16", "LB011:21", "LB016:13", "LB018:17"), analyze().stream().map(f -> f.rule() + ":" + f.line()).sorted().toList());
+        assertEquals(List.of("LB002"), rules("runInTransaction:false", "DO LANGUAGE plpgsql $x$ BEGIN CREATE INDEX CONCURRENTLY i ON orders(a); END $x$;"));
+    }
+
+    @Test void parametersAreReplaced() throws IOException {
+        Path xml = write("a.xml", """
+            <databaseChangeLog>
+              <property name="t" value="orders"/><property name="t" value="second"/>
+              <property name="other" value="no" dbms="mysql"/><property name="dir" value="more"/>
+              <include file="${dir}/b.sql"/>
+              <changeSet id="1" author="me"><createIndex tableName="${t}" indexName="i"><column name="a"/></createIndex><sql>DROP TABLE ${schema}.${other}</sql></changeSet>
+            </databaseChangeLog>
+            """);
+        write("more/b.sql", "--liquibase formatted sql\n--property name:col value:total\n--changeset me:1\nALTER TABLE ${t} DROP COLUMN ${col};\n");
+        Changelog log = new Changelog(dir);
+        assertEquals(List.of("Suppression de orders.total", "Suppression de schema.other", "Index créé en bloquant les écritures sur orders").stream().sorted().toList(), new Analyzer(log).run().stream().map(Finding::title).sorted().toList());
+        assertEquals(2, log.warnings.size(), log.warnings.toString());
+        assertEquals(List.of(), new Changelog(dir, Map.of("schema", "s", "other", "x")).warnings);
+        write("liquibase.properties", "url=x\nparameter.schema=app\nparameter.other=old\n");
+        assertTrue(new Analyzer(new Changelog(dir)).run().stream().anyMatch(f -> f.title().equals("Suppression de app.old")));
+        assertEquals(1, new Changelog(xml).warnings.stream().filter(w -> w.contains("schema")).count());
     }
 
     @Test void linesAndIgnore() throws IOException {

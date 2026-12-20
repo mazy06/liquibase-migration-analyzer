@@ -8,7 +8,7 @@ record Operation(Kind kind, String table, String columns, String detail, Set<Fla
     enum Kind { CREATE_TABLE, DROP_TABLE, RENAME_TABLE, TRUNCATE, ADD_COLUMN, DROP_COLUMN, RENAME_COLUMN, ALTER_TYPE, SET_NOT_NULL, CREATE_INDEX, DROP_INDEX,
         FOREIGN_KEY, UNIQUE, PRIMARY_KEY, CHECK, VALIDATE, UPDATE, DELETE }
 
-    enum Flag { CONCURRENT, NOT_VALID, USING_INDEX, NOT_NULL, DEFAULT, VOLATILE_DEFAULT, WHERE, TEMPORARY }
+    enum Flag { CONCURRENT, NOT_VALID, USING_INDEX, NOT_NULL, DEFAULT, VOLATILE_DEFAULT, WHERE, TEMPORARY, IN_BLOCK }
 
     private static final String NAME = "((?:[\\w$]+\\.)?[\\w$]+)";
     private static final String VOLATILE = "\\b(gen_random_uuid|uuid_generate_v\\w+|random|clock_timestamp|nextval|timeofday)\\b|\\b(big|small)?serial\\d?\\b|generated (always|by default)";
@@ -21,6 +21,11 @@ record Operation(Kind kind, String table, String columns, String detail, Set<Fla
 
     static List<Operation> fromSql(Sql.Statement st) {
         List<Operation> out = new ArrayList<>();
+        List<Sql.Statement> block = Sql.block(st);
+        if (!block.isEmpty()) {
+            for (Sql.Statement b : block) for (Operation o : fromSql(b)) { EnumSet<Flag> f = EnumSet.of(Flag.IN_BLOCK); f.addAll(o.flags()); out.add(new Operation(o.kind(), o.table(), o.columns(), o.detail(), f, o.line(), o.code())); }
+            return out;
+        }
         String s = Sql.normal(st.text());
         Matcher m;
         if ((m = match(s, "^create (?:global |local )?(temp(?:orary)? |unlogged )?table (?:if not exists )?" + NAME)) != null) {

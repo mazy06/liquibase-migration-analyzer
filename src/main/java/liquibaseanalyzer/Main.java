@@ -17,6 +17,7 @@ public final class Main {
         --output FICHIER écrit le rapport dans un fichier
         --fail-on N      code de sortie 1 à partir de high (par défaut), medium, low, ou never
         --ignore REGLES  règles à ignorer, séparées par des virgules
+        --param NOM=VAL  valeur d'un paramètre ${NOM}, autant de fois que nécessaire
 
         Pour ignorer une règle sur un changeset, ajoute un commentaire : lint-ignore LB001
         """;
@@ -29,6 +30,7 @@ public final class Main {
         try {
             String path = ".", format = "text", output = null, since = null, failOn = "high";
             Set<String> ignore = Set.of();
+            Map<String, String> parameters = new HashMap<>();
             for (int i = 0; i < args.length; i++) {
                 if (args[i].matches("-h|--help")) { out.print(HELP); return 0; }
                 if (!args[i].startsWith("--")) { path = args[i]; continue; }
@@ -40,11 +42,12 @@ public final class Main {
                     case "--since" -> since = v;
                     case "--fail-on" -> failOn = v.toLowerCase(Locale.ROOT);
                     case "--ignore" -> ignore = Set.of(v.split("\\s*,\\s*"));
+                    case "--param" -> { int eq = v.indexOf('='); if (eq < 1) throw new IllegalArgumentException("--param attend NOM=VALEUR"); parameters.put(v.substring(0, eq), v.substring(eq + 1)); }
                     default -> throw new IllegalArgumentException("Option inconnue : " + args[i - 1]);
                 }
             }
             if (!failOn.matches("high|medium|low|never")) throw new IllegalArgumentException("--fail-on attend high, medium, low ou never");
-            Changelog log = new Changelog(Path.of(path));
+            Changelog log = new Changelog(Path.of(path), parameters);
             if (log.changeSets.isEmpty()) throw new IllegalArgumentException("Aucun changeset Liquibase trouvé dans " + path);
             Set<String> skipped = ignore;
             List<Finding> findings = Analyzer.keep(new Analyzer(log).run(), f -> !skipped.contains(f.rule()));

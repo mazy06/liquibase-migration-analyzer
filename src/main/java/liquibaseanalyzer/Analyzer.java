@@ -26,7 +26,7 @@ final class Analyzer {
         Map<Object, Set<String>> created = new HashMap<>();
         for (ChangeSet c : log.changeSets) {
             if (!ids.add(c.file + "|" + c.author + "|" + c.id)) add(c, null, "LB014", HIGH, "Identifiant de changeset en double", "Liquibase refuse un changelog où deux changesets ont le même id, le même auteur et le même fichier.", "Donne un id unique à ce changeset.");
-            if (!c.dbms.isBlank() && !Pattern.compile("(^|,)\\s*(postgres\\w*|all)\\b").matcher(c.dbms).find()) continue;
+            if (!Changelog.postgres(c.dbms)) continue;
             // A table created by the same file is still empty: locks and rewrites cost nothing.
             Set<String> fresh = created.computeIfAbsent(c.file, k -> new HashSet<>());
             Set<String> notValid = new HashSet<>();
@@ -99,7 +99,8 @@ final class Analyzer {
     }
 
     private void concurrent(ChangeSet c, Operation o) {
-        if (c.transaction) add(c, o, "LB002", HIGH, "CONCURRENTLY dans une transaction", "PostgreSQL refuse CONCURRENTLY dans une transaction, et Liquibase en ouvre une par défaut : la migration échouera.", "Ajoute runInTransaction=\"false\" au changeset (runInTransaction:false en SQL).");
+        if (o.has(IN_BLOCK)) add(c, o, "LB002", HIGH, "CONCURRENTLY dans un bloc DO", "Un bloc DO s'exécute toujours dans une transaction, et PostgreSQL y refuse CONCURRENTLY : la migration échouera.", "Écris l'instruction seule, hors du bloc, dans un changeset avec runInTransaction=\"false\".");
+        else if (c.transaction) add(c, o, "LB002", HIGH, "CONCURRENTLY dans une transaction", "PostgreSQL refuse CONCURRENTLY dans une transaction, et Liquibase en ouvre une par défaut : la migration échouera.", "Ajoute runInTransaction=\"false\" au changeset (runInTransaction:false en SQL).");
     }
 
     /** A long backfill after a DDL keeps the DDL's exclusive lock. */

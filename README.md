@@ -29,6 +29,8 @@ L'analyseur lit tes changelogs sans se connecter à la base. Pour chaque problè
 ## Fonctionnalités
 
 - **Tous les formats** : SQL, XML, YAML et JSON, avec `include`, `includeAll` et `sqlFile`.
+- **Blocs `DO $$ … $$`** : les instructions qu'ils exécutent sont vérifiées une par une, à la bonne ligne.
+- **Paramètres `${…}`** remplacés par leur valeur, lue dans les balises `property`, dans `liquibase.properties` ou donnée avec `--param`.
 - **Peu de fausses alertes** : une table créée dans le même fichier est vide, donc ses index et contraintes ne sont pas signalés.
 - **Seulement tes changements** : `--since main` ignore l'historique déjà en production.
 - **Rapport HTML** clair ou sombre, avec filtres.
@@ -64,6 +66,7 @@ java -jar target/liquibase-migration-analyzer.jar examples --format html --outpu
 | `--output FICHIER` | Écrit le rapport dans un fichier |
 | `--fail-on N` | Code de sortie 1 à partir de `high` (par défaut), `medium`, `low`, ou `never` |
 | `--ignore REGLES` | Règles à ignorer, séparées par des virgules |
+| `--param NOM=VALEUR` | Valeur d'un paramètre `${NOM}`, à répéter si besoin |
 
 ### Dans GitHub Actions
 
@@ -91,7 +94,7 @@ CREATE INDEX idx_country_code ON country (code);
 | Règle | Niveau | Problème |
 |---|---|---|
 | LB001 | Élevé | Index créé sans `CONCURRENTLY` : les écritures attendent |
-| LB002 | Élevé | `CONCURRENTLY` dans une transaction : la migration échoue |
+| LB002 | Élevé | `CONCURRENTLY` dans une transaction ou un bloc `DO` : la migration échoue |
 | LB003 | Élevé | Colonne `NOT NULL` sans valeur par défaut |
 | LB004 | Élevé | Colonne dont l'ajout réécrit toute la table |
 | LB005 | Moyen | `SET NOT NULL` sans contrainte `CHECK` préparée |
@@ -113,8 +116,8 @@ CREATE INDEX idx_country_code ON country (code);
 
 - Les règles concernent PostgreSQL. Les changesets réservés à une autre base sont ignorés.
 - L'outil ne connaît pas la taille de tes tables : sur une petite table, beaucoup d'alertes sont sans gravité.
-- Le SQL écrit dans un bloc `DO $$ … $$` ou une fonction n'est pas analysé.
-- Les paramètres `${…}` de Liquibase ne sont pas remplacés.
+- Le contenu des fonctions et le SQL construit par morceaux (`EXECUTE format(…)`) ne sont pas analysés.
+- Un paramètre `${…}` dont la valeur est inconnue est signalé, puis remplacé par son nom.
 
 ## Développement
 
