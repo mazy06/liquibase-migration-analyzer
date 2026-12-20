@@ -20,6 +20,8 @@
   <img src="docs/rapport-clair.png" alt="Rapport listant les migrations risquées avec leur explication et leur solution" width="850">
 </picture>
 
+[Application de bureau](https://github.com/mazy06/liquibase-migration-analyzer/releases/tag/desktop-1.0.0) · [Code signing policy](CODE_SIGNING.md)
+
 </div>
 
 ## Pourquoi
