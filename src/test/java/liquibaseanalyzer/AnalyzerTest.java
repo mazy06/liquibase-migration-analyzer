@@ -183,6 +183,19 @@ class AnalyzerTest {
         assertTrue(f.get(0).file().endsWith("forgotten.sql"));
     }
 
+    @Test void nothingIsReadOutsideTheProject() throws IOException {
+        Path project = Files.createDirectories(dir.resolve("inside/project"));
+        Files.writeString(dir.resolve("inside/secret.properties"), "name=leaked");
+        Files.writeString(dir.resolve("inside/other.sql"), "drop table leaked;");
+        Files.createDirectories(project.resolve(".git"));
+        Files.writeString(project.resolve("log.xml"), "<databaseChangeLog><property file=\"../secret.properties\" relativeToChangelogFile=\"true\"/><changeSet id=\"1\" author=\"a\"><sqlFile path=\"../other.sql\" relativeToChangelogFile=\"true\"/><dropTable tableName=\"${name}\"/></changeSet></databaseChangeLog>");
+        for (Path start : List.of(project, project.resolve("log.xml"))) {
+            Changelog log = new Changelog(start);
+            assertTrue(log.changeSets.stream().flatMap(c -> c.operations.stream()).noneMatch(o -> o.table().contains("leaked")));
+            assertTrue(log.warnings.stream().filter(w -> w.startsWith("Introuvable")).count() >= 2);
+        }
+    }
+
     @Test void otherDatabasesAndDuplicates() throws IOException {
         assertEquals(List.of(), rules("dbms:mysql", "CREATE INDEX i ON orders(a);"));
         assertEquals(List.of("LB014"), rules("SELECT 1;\n--changeset me:1\nSELECT 2;"));

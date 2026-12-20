@@ -31,6 +31,8 @@ final class Changelog {
     private static final Pattern PARAMETER = Pattern.compile("\\$\\{([^{}$\\s]+)}");
 
     private final Path base;
+    /** Nothing outside this folder is read: a changelog may come from someone else's pull request. */
+    private final Path limit;
     private final List<Path> roots = new ArrayList<>();
     private final Set<Path> read = new HashSet<>();
 
@@ -41,14 +43,16 @@ final class Changelog {
         Path p = start.toRealPath();
         if (Files.isRegularFile(p)) {
             base = p.getParent();
-            for (Path d = p.getParent(); d != null; d = d.getParent()) roots.add(d);
+            limit = project(base);
+            for (Path d = base; d != null && d.startsWith(limit); d = d.getParent()) roots.add(d);
             read(p);
             return;
         }
         base = p;
+        limit = p;
         List<Path> logs = new ArrayList<>(), sql = new ArrayList<>();
         try (Stream<Path> all = Files.walk(p)) {
-            for (Path f : (Iterable<Path>) all.filter(Files::isRegularFile).filter(f -> !skip(p.relativize(f))).sorted()::iterator) {
+            for (Path f : (Iterable<Path>) all.filter(Files::isRegularFile).filter(f -> !skip(p.relativize(f))).filter(this::inside).sorted()::iterator) {
                 String n = f.getFileName().toString().toLowerCase(Locale.ROOT);
                 if (n.equals("liquibase.properties")) { Properties q = new Properties(); try (var in = Files.newBufferedReader(f)) { q.load(in); } catch (IllegalArgumentException e) { warnings.add("Fichier illisible, ignoré : " + name(f)); } q.forEach((k, v) -> { if (k.toString().startsWith("parameter.")) given.putIfAbsent(k.toString().substring(10), v.toString()); }); }
                 else if (n.endsWith(".sql")) { if (text(f).stripLeading().toLowerCase(Locale.ROOT).matches("(?s)--\\s*liquibase formatted sql.*")) sql.add(f); }
@@ -104,11 +108,26 @@ final class Changelog {
         try (Stream<Path> all = Files.walk(p)) { return all.filter(Files::isRegularFile).filter(x -> x.toString().toLowerCase(Locale.ROOT).matches(".*\\.(sql|xml|ya?ml|json)")).sorted().toList(); }
     }
 
+    /** The Git repository around a changelog, or its Maven or Gradle project, or else its own folder. */
+    private static Path project(Path folder) {
+        Path found = folder;
+        for (Path d = folder; d != null; d = d.getParent()) {
+            if (Files.exists(d.resolve(".git"))) return d;
+            if (Files.exists(d.resolve("pom.xml")) || Files.exists(d.resolve("build.gradle")) || Files.exists(d.resolve("build.gradle.kts"))) found = d;
+        }
+        return found;
+    }
+
+    /** Symbolic links are followed before the check. */
+    private boolean inside(Path p) {
+        try { return p.toRealPath().startsWith(limit); } catch (IOException e) { return false; }
+    }
+
     private Path locate(String target, Path from, boolean relative) {
         String t = target.replaceFirst("^classpath:", "").replace('\\', '/').replaceFirst("^/+", "");
         List<Path> places = new ArrayList<>(relative ? List.of(from.getParent()) : roots);
         places.add(from.getParent());
-        for (Path r : places) { Path p = r.resolve(t).normalize(); if (Files.exists(p)) return p; }
+        for (Path r : places) { Path p = r.resolve(t).normalize(); if (Files.exists(p) && inside(p)) return p; }
         return null;
     }
 
